@@ -90,45 +90,80 @@ const UPSTREAM_MESSAGES = {
   429: 'Лимит запросов или недостаточно средств на API. Попробуйте чуть позже.',
 };
 
+function brief(text, max = 160) {
+  return String(text || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
 async function failedUpstream(res, label) {
   let detail = '';
+  let isJson = false;
   try {
     const text = await res.text();
     detail = text.slice(0, 500);
     try {
       const parsed = JSON.parse(text);
+      isJson = true;
       const m = parsed?.error?.message || parsed?.message || parsed?.detail;
       if (typeof m === 'string') detail = m.slice(0, 500);
     } catch {}
   } catch {}
   console.error(`[${label}] upstream ${res.status}: ${detail}`);
-  const message =
+  let message =
     UPSTREAM_MESSAGES[res.status] ||
     (res.status >= 500 ? 'API-провайдер временно недоступен. Попробуйте ещё раз.' : 'Не удалось выполнить запрос к API.');
+  if (!isJson && detail.trim()) message += ` (HTTP ${res.status}: ${brief(detail, 120)})`;
   return json({ error: message }, res.status === 429 ? 429 : 502);
 }
+
+const UPSTREAM_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 // Возвращает { res } с ответом провайдера либо { error } с готовым ответом для клиента.
 async function callUpstream(cfg, route, payload) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 120000);
+  const target = cfg.base + route;
+  const makeInit = () => ({
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      Authorization: 'Bearer ' + cfg.key,
+      'User-Agent': UPSTREAM_UA,
+    },
+    body: JSON.stringify(payload),
+    signal: controller.signal,
+    redirect: 'manual',
+  });
   try {
-    const res = await fetch(cfg.base + route, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        Authorization: 'Bearer ' + cfg.key,
-      },
-      body: JSON.stringify(payload),
-      signal: controller.signal,
-      redirect: 'error',
-    });
+    let res = await fetch(target, makeInit());
+    // Некоторые прокси отвечают 307/308 на тот же хост — повторяем один раз по новому адресу.
+    if (res.status === 307 || res.status === 308) {
+      try {
+        const next = new URL(res.headers.get('location') || '', target);
+        if (next.origin === new URL(target).origin) res = await fetch(next.href, makeInit());
+      } catch {}
+    }
+    if (res.status >= 300 && res.status < 400) {
+      console.error(`[upstream] redirect ${res.status} -> ${res.headers.get('location') || ''}`);
+      return { error: json({ error: `API-провайдер перенаправил запрос (HTTP ${res.status}). Проверьте API_BASE_URL.` }, 502) };
+    }
     return { res };
   } catch (e) {
     if (e?.name === 'AbortError') return { error: json({ error: 'API не ответил вовремя. Попробуйте ещё раз.' }, 504) };
-    console.error('[upstream] fetch failed:', e?.message || e);
-    return { error: json({ error: 'Нет соединения с API-провайдером. Проверьте API_BASE_URL и доступность сервиса.' }, 502) };
+    const cause = e?.cause || {};
+    const detail = brief([e?.message, cause.code || cause.errno, cause.message].filter(Boolean).join(' / '), 180);
+    console.error('[upstream] fetch failed:', detail, e?.stack || '');
+    return {
+      error: json(
+        {
+          error:
+            'Нет соединения с API-провайдером. Проверьте API_BASE_URL и доступность сервиса.' +
+            (detail ? ` (${detail})` : ''),
+        },
+        502,
+      ),
+    };
   } finally {
     clearTimeout(timer);
   }
@@ -170,7 +205,7 @@ async function handleImage(request, env) {
   try {
     JSON.parse(text);
   } catch {
-    return json({ error: 'API вернул ответ не в формате JSON.' }, 502);
+    return json({ error: `API вернул ответ не в формате JSON (HTTP ${res.status}: ${brief(text, 120)}).` }, 502);
   }
   return new Response(text, { status: 200, headers: JSON_HEADERS });
 }
