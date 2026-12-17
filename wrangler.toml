@@ -1,0 +1,16 @@
+# Конфигурация Worker для сборки из GitHub (Cloudflare Workers Builds запускает `npx wrangler deploy`).
+# Здесь сайт (public/) и API (src/worker.js + src/api-core.js) собираются в один Worker.
+name = "teplaya-pochta"
+main = "src/worker.js"
+compatibility_date = "2026-12-01"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+[vars]
+# Несекретные настройки. API_KEY сюда НЕ пишется — он хранится секретом в панели Cloudflare.
+API_BASE_URL = "https://elysiumai.net/v1"
+IMAGE_MODEL = "openai/gpt-image-2.6-sunburst-eternity"
+IMAGE_PROTOCOL = "images"
+TEXT_MODEL = "openai/gpt-6-luna"
