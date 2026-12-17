@@ -1,0 +1,15 @@
+{
+  "name": "teplaya-pochta",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Тёплая почта — генератор открыток с ИИ",
+  "scripts": {
+    "dev": "node server/dev-server.mjs",
+    "mock": "node server/mock-upstream.mjs",
+    "sync-core": "node scripts/sync-core.mjs",
+    "build:single": "node scripts/build-single.mjs",
+    "dev:cf": "npx wrangler dev -c wrangler.workers.toml",
+    "deploy": "npx wrangler deploy -c wrangler.workers.toml"
+  }
+}
